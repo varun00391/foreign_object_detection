@@ -1,0 +1,17 @@
+.venv
+venv
+__pycache__
+*.py[cod]
+*.pt
+.git
+.gitignore
+*.md
+.DS_Store
+.pytest_cache
+.mypy_cache
+saved_runs/
+test_images/
+training_dataset/
+test_dataset/
+.gitignore
+artifacts/

@@ -1,0 +1,46 @@
+# Run from the anamoly_2 directory:
+#   docker compose up --build
+#
+# UI:  http://localhost:8501  (Streamlit)
+# API: http://localhost:8000  (docs at /docs)
+#
+# Calibrated state persists in ./artifacts on the host.
+# Detection saves (Streamlit) persist in ./saved_runs on the host.
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: anamoly2:latest
+    command: >
+      uvicorn api.main:app
+      --host 0.0.0.0
+      --port 8000
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./artifacts:/app/artifacts
+      - ./saved_runs:/app/saved_runs
+    environment:
+      ANOMOLY2_STATE: /app/artifacts/state.pt
+    # ANOMOLY2_DEVICE: cuda  # use only with NVIDIA Container Toolkit + GPU compose override
+
+  streamlit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: anamoly2:latest
+    command: >
+      streamlit run streamlit_app.py
+      --server.address=0.0.0.0
+      --server.port=8501
+      --server.headless=true
+      --browser.gatherUsageStats=false
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./artifacts:/app/artifacts
+      - ./saved_runs:/app/saved_runs
+    environment:
+      ANOMOLY2_STATE: /app/artifacts/state.pt
