@@ -2,7 +2,7 @@
 
 Unsupervised anomaly detection for **conveyor belt** images: **PatchCore** (**k-NN** on projected patches) plus **FastFlow** (**NLL** on neck features). Each branch gets a **calibration σ** scale; the **alert score** is a **weighted mean of branch scores** (top-fraction map statistic). **Heatmaps / boxes** use the **pixel-wise max** of the two normalized maps so either branch can flag a defect.
 
-**Stack:** Python · PyTorch / torchvision · FastAPI (backend) · Streamlit (frontend)
+**Stack:** Python · PyTorch / torchvision · FastAPI (backend) · Streamlit (frontend) · **streamlit-cropper** (interactive ROI in the UI)
 
 ---
 
@@ -39,6 +39,8 @@ pip install -r requirements.txt
 
 The first run will download **EfficientNet-B0** ImageNet weights via torchvision (~20 MB).
 
+**Notable dependencies:** **streamlit-cropper** powers the draggable ROI in the Detect tab (no `streamlit-drawable-canvas`; it breaks on recent Streamlit versions).
+
 ---
 
 ## Docker
@@ -65,8 +67,15 @@ streamlit run streamlit_app.py
 ```
 
 1. Open the URL shown in the terminal (usually `http://localhost:8501`).
-2. **Calibrate** tab: upload **at least two** normal conveyor images → **Run calibration**. State is saved to `artifacts/state.pt` (path editable in the sidebar).
-3. **Detect** tab: upload a test image → **Run detection** to see overlay, score, and threshold. Each run also writes the **original** image under `saved_runs/inputs/` and the **result** (heatmap + rectangles) under `saved_runs/outputs/` (paths configurable in the sidebar).
+2. **Calibrate (normals)** tab: upload **at least two** normal conveyor images → **Run calibration**. State is saved to `artifacts/state.pt` (path editable in the sidebar). The UI shows per-image calibration scores and diagnostics below the run (persisted across reruns).
+3. **Detect** tab:
+   - Upload a test image.
+   - Choose **Analysis region**:
+     - **Entire image** — the full frame is scored (same as no ROI).
+     - **Crop ROI (drag handles on preview)** — use the **orange rectangle** to focus on the belt / product area. The cropper works on the **full-resolution** image; coordinates are mapped correctly for inference.
+   - Click **Run detection**. The app saves results to session state and **reruns** so the **Input vs output** row updates immediately.
+   - **Side by side:** **Input** (downscaled preview with cyan ROI outline when using a crop) and **Output** (heatmap + boxes), then **Results** (score, threshold, alert, object count, save paths, region label).
+   - Each run also writes the **original** upload under `saved_runs/inputs/` and the **full-resolution** result PNG under `saved_runs/outputs/` (paths configurable in the sidebar).
 
 Optional: **Load state** from disk in the sidebar if you already have a `state.pt`.
 
@@ -89,7 +98,7 @@ uvicorn api.main:app --host 0.0.0.0 --port 8000
 | `GET` | `/health` | Service status and whether a model is calibrated / loaded |
 | `POST` | `/calibrate` | Multipart: `files` — normal images; PatchCore bank + FastFlow training + fused threshold; query: `fastflow_epochs`, `fastflow_lr`, `fusion_w_pc`, `fusion_w_ff`, preprocess flags, `percentile` |
 | `POST` | `/detect` | Multipart: `file` — one image; returns JSON + base64 PNG |
-| `POST` | `/refresh_bank` | Multipart: confirmed-normal image; updates PatchCore memory bank |
+| `POST` | `/refresh_bank` | Multipart: confirmed-normal image; updates PatchCore memory bank (API only; not exposed in Streamlit) |
 
 **Example (calibrate with curl):**
 
@@ -128,7 +137,7 @@ anamoly_2/
   docker-compose.yml
   requirements.txt
   engine.py                 # Calibration, detect, save/load, bank refresh
-  streamlit_app.py
+  streamlit_app.py          # Calibrate + Detect (cropper ROI, side‑by‑side I/O, metrics)
   artifacts/                # Default location for state.pt
   api/
     main.py                 # FastAPI app
@@ -148,8 +157,8 @@ anamoly_2/
 
 - **Calibration quality** drives everything: use **many** normal images that match real lighting, belt speed blur, and product variation.
 - **CLAHE** can help under uneven lighting; try with and without.
-- If you get **too many false alarms**, raise the percentile slightly (e.g. 99 → 99.5 conceptually — the UI/API expose `percentile` where applicable) or add more diverse normals and use **refresh bank** with confirmed OK frames.
-- **Optional ROI:** In code, `ConveyorAnomalyEngine.detect(..., roi_box=(x1, y1, x2, y2))` restricts analysis to a rectangle in image pixels.
+- If you get **too many false alarms**, raise the percentile slightly (e.g. 99 → 99.5 conceptually — the UI/API expose `percentile` where applicable) or add more diverse normals. To extend the PatchCore bank programmatically, call **`POST /refresh_bank`** (FastAPI).
+- **ROI:** In the **Streamlit Detect** tab, use **Crop ROI** and drag the box, or use **Entire image**. In Python, `ConveyorAnomalyEngine.detect(..., roi_box=(x1, y1, x2, y2))` uses pixel coordinates `(x1,y1)` top-left, `(x2,y2)` bottom-right on the **original** BGR image.
 
 ---
 
@@ -159,7 +168,8 @@ anamoly_2/
 - **`Calibrate first`** on `/detect` — Call `/calibrate` or place a valid `state.pt` at `ANOMOLY2_STATE` and restart the API.
 - **Very small calibration sets** — You need **at least two** images; more is better. The random projection size is capped automatically when patch count is low.
 - **Old `state.pt`** — Expect **`schema_version` 6** (scalar-fused branch scores, max-map localization, FastFlow demean). Older checkpoints — **recalibrate**. **`backbone` ≠ `efficientnet_b0`** also requires a new calibration.
-- **Still missing obvious FOD** — Lower the percentile slider (e.g. **95**), enable **CLAHE** if lighting is harsh, add more **diverse normal** calibration images, and reduce **min bbox area** for small objects.
+- **Still missing obvious FOD** — Lower the percentile slider (e.g. **95**), enable **CLAHE** if lighting is harsh, add more **diverse normal** calibration images, reduce **min bbox area** for small objects, and try a **tighter Crop ROI** so the model ignores background.
+- **Output image blank in Streamlit** — Fixed in current builds by `st.rerun()` after detection; use an up-to-date `streamlit_app.py`. If the cropper fails to load, reinstall: `pip install streamlit-cropper`.
 
 ---
 
