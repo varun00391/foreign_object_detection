@@ -1,1 +1,1 @@
-"""Preprocess, backbone, PatchCore branch, fusion helpers, localization."""
+"""Preprocess, backbone, PatchCore + FastFlow branches, fusion, localization."""

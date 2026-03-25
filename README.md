@@ -1,6 +1,6 @@
 # anamoly_2 — Conveyor foreign object detection
 
-Unsupervised anomaly detection for **conveyor belt** images: learn what “normal” looks like (PatchCore-style **k-NN** on patch features from an **EfficientNet-B0** backbone), then flag **foreign / unwanted objects** with a **heatmap**, **bounding boxes**, and an **alert** when the **anomaly score** exceeds a data-driven threshold.
+Unsupervised anomaly detection for **conveyor belt** images: **PatchCore** (**k-NN** on projected patches) plus **FastFlow** (**NLL** on neck features). Each branch gets a **calibration σ** scale; the **alert score** is a **weighted mean of branch scores** (top-fraction map statistic). **Heatmaps / boxes** use the **pixel-wise max** of the two normalized maps so either branch can flag a defect.
 
 **Stack:** Python · PyTorch / torchvision · FastAPI (backend) · Streamlit (frontend)
 
@@ -9,12 +9,13 @@ Unsupervised anomaly detection for **conveyor belt** images: learn what “norma
 ## What this does
 
 1. **Calibration** — You upload **only normal** images (belt + product as expected, **no** foreign objects). The system:
-   - fits a patch **random projector** and builds a **memory bank** of normal patch features,
-   - sets an **adaptive threshold** (default: **97th percentile** of per-image scores: mean of the top ~2% of raw k-NN distances).
+   - fits a patch **random projector** and builds a **memory bank** of normal patch features (**PatchCore**),
+   - trains **FastFlow** on the same neck features for a few epochs,
+   - sets an **adaptive threshold** (default: **97th percentile** of per-image **combined** branch scores).
 
-2. **Detection** — On a new image, it runs **backbone → PatchCore k-NN map → robust global score**, compares to the threshold, and optionally draws **boxes** on high-response regions.
+2. **Detection** — **Backbone → PatchCore + FastFlow maps** (σ-normalized) → **combined scalar** vs threshold; **boxes** from the **max** of the two maps.
 
-Pipeline: preprocess → **EfficientNet-B0** (frozen) + 1×1 neck → **PatchCore (k-NN)** → raw score map → threshold → localize.
+Pipeline: preprocess → **EfficientNet-B0** + neck → **PatchCore** + **FastFlow** → σ scales from normals → **scalar fuse** + **max** map → threshold → localize.
 
 ---
 
@@ -86,7 +87,7 @@ uvicorn api.main:app --host 0.0.0.0 --port 8000
 | Method | Path | Purpose |
 |--------|------|--------|
 | `GET` | `/health` | Service status and whether a model is calibrated / loaded |
-| `POST` | `/calibrate` | Multipart: multiple files field `files` — normal images; builds bank + threshold and saves state |
+| `POST` | `/calibrate` | Multipart: `files` — normal images; PatchCore bank + FastFlow training + fused threshold; query: `fastflow_epochs`, `fastflow_lr`, `fusion_w_pc`, `fusion_w_ff`, preprocess flags, `percentile` |
 | `POST` | `/detect` | Multipart: `file` — one image; returns JSON + base64 PNG |
 | `POST` | `/refresh_bank` | Multipart: confirmed-normal image; updates PatchCore memory bank |
 
@@ -135,7 +136,9 @@ anamoly_2/
     preprocess.py           # Bilateral (opt) → CLAHE → unsharp (opt) → resize → ImageNet norm
     backbone.py             # EfficientNet-B0 + 1×1 neck
     patchcore_branch.py     # k-NN / memory bank
-    fusion.py               # z-norm + global score (fuse_maps reserved for extra branches)
+    fastflow_model.py       # coupling-stack flow
+    fastflow_branch.py      # NLL map + train step
+    fusion.py               # anomaly_global_score (+ optional fuse_maps_scaled)
     localize.py             # Blobs → bboxes, heatmap overlay
 ```
 
@@ -155,7 +158,7 @@ anamoly_2/
 - **Torchvision backbone download / hash error** — Remove the corrupted checkpoint under `~/.cache/torch/hub/checkpoints/` (or your torch hub cache) and run again so it re-downloads.
 - **`Calibrate first`** on `/detect` — Call `/calibrate` or place a valid `state.pt` at `ANOMOLY2_STATE` and restart the API.
 - **Very small calibration sets** — You need **at least two** images; more is better. The random projection size is capped automatically when patch count is low.
-- **Old `state.pt`** — Checkpoints with **`flow`**, **`schema_version` &lt; 3**, or **`backbone` ≠ `efficientnet_b0`** (e.g. a ResNeXt experiment) are rejected; **recalibrate** after backbone changes.
+- **Old `state.pt`** — Expect **`schema_version` 6** (scalar-fused branch scores, max-map localization, FastFlow demean). Older checkpoints — **recalibrate**. **`backbone` ≠ `efficientnet_b0`** also requires a new calibration.
 - **Still missing obvious FOD** — Lower the percentile slider (e.g. **95**), enable **CLAHE** if lighting is harsh, add more **diverse normal** calibration images, and reduce **min bbox area** for small objects.
 
 ---

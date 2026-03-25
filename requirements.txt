@@ -2,6 +2,7 @@ fastapi>=0.110.0
 uvicorn[standard]>=0.27.0
 python-multipart>=0.0.9
 streamlit>=1.32.0
+streamlit-cropper>=0.2.0
 torch>=2.0.0
 torchvision>=0.15.0
 opencv-python-headless>=4.8.0

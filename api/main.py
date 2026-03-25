@@ -1,5 +1,5 @@
 """
-FastAPI service for the PatchCore conveyor anomaly pipeline.
+FastAPI service for the PatchCore + FastFlow conveyor anomaly pipeline.
 
 Run from the ``anamoly_2`` directory::
 
@@ -103,6 +103,8 @@ app.add_middleware(
 class DetectResponse(BaseModel):
     alert: bool
     score: float
+    score_patchcore: float
+    score_fastflow: float
     threshold: float
     boxes_xywh: list[list[int]] = Field(description="[x, y, w, h] in image pixels")
     image_png_base64: str
@@ -137,6 +139,10 @@ async def calibrate(
     use_bilateral: bool = False,
     use_unsharp: bool = False,
     percentile: float = 97.0,
+    fastflow_epochs: int = 25,
+    fastflow_lr: float = 1e-3,
+    fusion_w_pc: float = 0.5,
+    fusion_w_ff: float = 0.5,
 ):
     if not files or len(files) < 2:
         raise HTTPException(400, "Upload at least 2 normal images.")
@@ -155,7 +161,15 @@ async def calibrate(
         use_unsharp=use_unsharp,
     )
     try:
-        info = eng.calibrate(images, preprocess=pcfg, percentile=percentile)
+        info = eng.calibrate(
+            images,
+            preprocess=pcfg,
+            percentile=percentile,
+            fastflow_epochs=fastflow_epochs,
+            fastflow_lr=fastflow_lr,
+            fusion_weight_patchcore=fusion_w_pc,
+            fusion_weight_fastflow=fusion_w_ff,
+        )
     except Exception as e:
         raise HTTPException(500, str(e)) from e
     out_path = Path(STATE_PATH)
@@ -207,6 +221,8 @@ async def detect(
     return DetectResponse(
         alert=out["alert"],
         score=out["score"],
+        score_patchcore=out["score_patchcore"],
+        score_fastflow=out["score_fastflow"],
         threshold=out["threshold"],
         boxes_xywh=boxes,
         image_png_base64=png_b64,
